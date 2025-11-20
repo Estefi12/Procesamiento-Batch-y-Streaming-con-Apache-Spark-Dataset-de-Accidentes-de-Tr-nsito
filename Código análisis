@@ -1,0 +1,60 @@
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import col, to_timestamp, year, month, dayofweek, hour, desc, count
+
+# 1. Crear sesión Spark
+spark = SparkSession.builder \
+    .appName("AnalisisAccidentesBatch") \
+    .getOrCreate()
+
+# 2. Cargar dataset
+input_path = "/home/vboxuser/bigdata/tarea3/Accidentes_Viales_20251120.csv"
+df = spark.read.option("header", "true").option("inferSchema", "true").csv(input_path)
+
+print("=== Primeras filas del dataset ===")
+df.show(10)
+
+print("=== Esquema del dataset ===")
+df.printSchema()
+
+# Normalizar nombres de columnas
+df = df.toDF(*[c.lower().strip().replace(" ", "_") for c in df.columns])
+
+# Intentar detectar columna de fecha
+fecha_cols = [c for c in df.columns if "fecha" in c]
+if fecha_cols:
+    fecha_col = fecha_cols[0]
+    df = df.withColumn("fecha_ts", to_timestamp(col(fecha_col)))
+    df = df.withColumn("anno", year(col("fecha_ts")))
+    df = df.withColumn("mes", month(col("fecha_ts")))
+    df = df.withColumn("dia_semana", dayofweek(col("fecha_ts")))
+else:
+    print("No se detectó columna de fecha.")
+
+# Eliminar duplicados
+df_clean = df.dropDuplicates()
+
+print("=== Total registros originales: ===")
+print(df.count())
+
+print("=== Total registros limpios: ===")
+print(df_clean.count())
+
+# Conteo por municipio (si existe)
+if "municipio" in df_clean.columns:
+    print("=== Top municipios con más accidentes ===")
+    df_clean.groupBy("municipio").count().orderBy(desc("count")).show(10)
+
+# Conteo por gravedad (si existe)
+grav_cols = [c for c in df_clean.columns if "gravedad" in c]
+if grav_cols:
+    grav_col = grav_cols[0]
+    print("=== Accidentes por gravedad ===")
+    df_clean.groupBy(grav_col).count().orderBy(desc("count")).show()
+
+# Guardar resultados procesados
+output_path = "/home/vboxuser/bigdata/tarea3/salidas_batch"
+df_clean.write.mode("overwrite").parquet(output_path)
+
+print("Procesamiento terminado. Resultados guardados en:", output_path)
+
+spark.stop()
